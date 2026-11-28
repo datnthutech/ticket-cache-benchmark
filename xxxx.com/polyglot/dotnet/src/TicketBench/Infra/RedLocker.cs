@@ -53,6 +53,9 @@ public sealed class RedLocker(IConnectionMultiplexer redis) : ILocker
             catch (RedisException)
             {
             }
+            catch (TimeoutException) // RedisTimeoutException derives from TimeoutException, not RedisException
+            {
+            }
         }
     }
 }

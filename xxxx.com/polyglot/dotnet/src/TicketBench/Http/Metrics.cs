@@ -41,6 +41,9 @@ public sealed class TicketMetrics : ICacheCounter
     public TicketMetrics(CollectorRegistry registry)
     {
         var factory = Metrics.WithCustomRegistry(registry);
+        // no trace_id/span_id exemplars: the default reads Activity.Current and formats trace ids on
+        // every Observe/Inc, a per-request cost the other ports do not pay
+        factory.ExemplarBehavior = ExemplarBehavior.NoExemplars();
         _requests = factory.CreateHistogram(
             "http_server_requests_seconds",
             "Duration of HTTP server requests",

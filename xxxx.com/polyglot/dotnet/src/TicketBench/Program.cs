@@ -16,6 +16,8 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = ar
 var port = Environment.GetEnvironmentVariable("PORT");
 if (port is not null || string.IsNullOrEmpty(builder.Configuration["urls"]))
     builder.WebHost.UseUrls($"http://0.0.0.0:{port ?? "1125"}");
+// no "Server: Kestrel" header: response byte parity with the other ports
+builder.WebHost.ConfigureKestrel(o => o.AddServerHeader = false);
 
 var services = builder.Services;
 services.AddSingleton(Metrics.DefaultRegistry);
