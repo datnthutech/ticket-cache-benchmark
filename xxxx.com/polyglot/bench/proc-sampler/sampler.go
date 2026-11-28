@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -95,9 +96,33 @@ func parsePs(out string) (cpuSeconds float64, rssBytes int64, threads int, err e
 	return cpuSeconds, rssKiB * 1024, threads, nil
 }
 
+const (
+	// execTimeout giới hạn mỗi lần gọi lsof/ps: một lệnh treo không được làm tick đứng mãi.
+	execTimeout = 2 * time.Second
+	// maxSampleAge: /sample trả 503 khi mẫu mới nhất cũ hơn ngưỡng này (tick bị kẹt/chậm).
+	maxSampleAge = 3 * time.Second
+)
+
+// runCmd chạy lệnh với timeout execTimeout (process bị kill khi hết hạn).
+func runCmd(name string, args ...string) ([]byte, error) {
+	return runCmdTimeout(execTimeout, name, args...)
+}
+
+func runCmdTimeout(timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 500 * time.Millisecond // không chờ mãi pipe do process con giữ
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("%s timed out after %v: %w", name, timeout, ctx.Err())
+	}
+	return out, err
+}
+
 // findListenPid trả PID đang LISTEN trên cổng TCP (lsof -nP -iTCP:<port> -sTCP:LISTEN -t).
 func findListenPid(port int) (int, error) {
-	out, err := exec.Command("lsof", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN", "-t").Output()
+	out, err := runCmd("lsof", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN", "-t")
 	if err != nil {
 		// lsof thoát 1 khi không có kết quả
 		return 0, fmt.Errorf("no listener on port %d: %w", port, err)
@@ -112,12 +137,12 @@ func findListenPid(port int) (int, error) {
 // sampleOnce: ps -o time=,rss= -p <pid>; số thread = số dòng của `ps -M -p <pid>` trừ header.
 func sampleOnce(pid int) (Sample, error) {
 	p := strconv.Itoa(pid)
-	cr, err := exec.Command("ps", "-o", "time=,rss=", "-p", p).Output()
+	cr, err := runCmd("ps", "-o", "time=,rss=", "-p", p)
 	at := time.Now()
 	if err != nil {
 		return Sample{}, fmt.Errorf("ps time/rss pid %d: %w", pid, err)
 	}
-	m, err := exec.Command("ps", "-M", "-p", p).Output()
+	m, err := runCmd("ps", "-M", "-p", p)
 	if err != nil {
 		return Sample{}, fmt.Errorf("ps -M pid %d: %w", pid, err)
 	}
@@ -136,9 +161,10 @@ func sampleOnce(pid int) (Sample, error) {
 
 // langState: trạng thái hiện tại của một lang đang có process.
 type langState struct {
-	last  Sample // last.At là mốc wall của mẫu CPU
-	cpu   float64
-	cpuOK bool // false cho tới khi có hai mẫu liên tiếp cùng PID
+	last      Sample // last.At là mốc wall của mẫu CPU
+	cpu       float64
+	cpuOK     bool      // false cho tới khi có hai mẫu liên tiếp cùng PID
+	sampledAt time.Time // lúc mẫu này được lấy; /sample trả 503 khi cũ hơn maxSampleAge
 }
 
 type sampler struct {
@@ -148,6 +174,8 @@ type sampler struct {
 	cpu     *prometheus.GaugeVec
 	rss     *prometheus.GaugeVec
 	threads *prometheus.GaugeVec
+
+	now func() time.Time // đồng hồ cho kiểm tra độ cũ của mẫu (test thay được)
 
 	mu    sync.RWMutex
 	state map[string]langState // vắng mặt = không có process
@@ -167,6 +195,7 @@ func newSampler(ports map[int]string) *sampler {
 		threads: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "bench_process_threads", Help: "Process thread count.",
 		}, []string{"lang"}),
+		now:   time.Now,
 		state: map[string]langState{},
 	}
 	for port := range ports {
@@ -213,7 +242,7 @@ func (s *sampler) apply(tickTime time.Time, obs map[string]Sample) {
 		if smp.At.IsZero() {
 			smp.At = tickTime
 		}
-		st := langState{last: smp}
+		st := langState{last: smp, sampledAt: smp.At}
 		if prev, had := s.state[lang]; had && prev.last.PID == smp.PID && smp.At.After(prev.last.At) {
 			st.cpu = cpuPercent(prev.last.CPUSeconds, smp.CPUSeconds, prev.last.At, smp.At)
 			st.cpuOK = true
@@ -242,6 +271,11 @@ func (s *sampler) handler() http.Handler {
 		}
 		if !st.cpuOK {
 			http.Error(w, fmt.Sprintf("cpu for lang %q not ready (need two samples)", lang), http.StatusServiceUnavailable)
+			return
+		}
+		if age := s.now().Sub(st.sampledAt); age > maxSampleAge {
+			http.Error(w, fmt.Sprintf("sample for lang %q is stale (%v old > %v)", lang, age.Round(time.Millisecond), maxSampleAge),
+				http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

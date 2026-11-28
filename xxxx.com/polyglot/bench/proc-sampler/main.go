@@ -3,6 +3,7 @@
 //	GET :9300/metrics          -> bench_process_{cpu_percent,rss_bytes,threads}{lang}
 //	GET :9300/sample?lang=java -> {"cpu":<float>,"rss":<int bytes>}; 404 nếu không có process,
 //	                              503 nếu mới thấy PID (CPU cần hai mẫu liên tiếp, ~1s)
+//	                              hoặc mẫu mới nhất cũ hơn 3s (tick bị kẹt; lsof/ps có timeout 2s)
 //
 // CPU% = Δ(thời gian CPU cộng dồn từ `ps -o time=`) / Δwall × 100; 800 = 8 nhân bận hoàn toàn.
 package main

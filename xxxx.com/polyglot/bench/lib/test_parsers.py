@@ -1,6 +1,9 @@
 """Tests for run-bench.sh helpers. Run: python3 -I polyglot/bench/lib/test_parsers.py"""
+import contextlib
+import io
 import os
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -8,7 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from parse_wrk import parse_wrk  # noqa: E402
 from parse_jtl import parse_jtl  # noqa: E402
 from samples import aggregate_samples  # noqa: E402
-from summary_row import format_row, jmeter_bottleneck  # noqa: E402
+from summary_row import format_row, jmeter_bottleneck, low_samples  # noqa: E402
+from summary_row import main as summary_main  # noqa: E402
 
 # Real format: wrk --latency + jmeter/wrk/report.lua done() block.
 WRK_SAMPLE = """Running 1m test @ http://localhost:1122/ticket/1/detail-v2/1
@@ -80,6 +84,29 @@ class ParseJtlTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_jtl(JTL_SAMPLE.splitlines()[0] + "\n")
 
+    def test_columns_in_different_order(self):
+        # Same 4 samples, columns reordered (success first, elapsed last).
+        lines = JTL_SAMPLE.splitlines()
+        hdr = lines[0].split(",")
+        order = [hdr.index("success"), hdr.index("label"), hdr.index("timeStamp"),
+                 hdr.index("responseCode"), hdr.index("elapsed")]
+        text = "\n".join(",".join(ln.split(",")[i] for i in order) for ln in lines) + "\n"
+        self.assertTrue(text.startswith("success,label,timeStamp,responseCode,elapsed\n"))
+        r = parse_jtl(text)
+        self.assertAlmostEqual(r["rps"], 2.0)
+        self.assertAlmostEqual(r["p95_ms"], 40.0)
+        self.assertAlmostEqual(r["err_pct"], 25.0)
+        self.assertEqual(r["samples"], 4)
+
+    def test_streams_from_file_object(self):
+        r = parse_jtl(io.StringIO(JTL_SAMPLE))
+        self.assertEqual(r["samples"], 4)
+        self.assertAlmostEqual(r["p95_ms"], 40.0)
+
+    def test_missing_column_raises(self):
+        with self.assertRaises(ValueError):
+            parse_jtl("timeStamp,label\n1000,x\n")
+
 
 class SamplesTest(unittest.TestCase):
     def test_aggregate(self):
@@ -90,6 +117,16 @@ class SamplesTest(unittest.TestCase):
         self.assertAlmostEqual(r["rss_max_mb"], 200.0)
         self.assertEqual(r["n"], 2)
 
+    def test_skip_first_drops_boundary_sample(self):
+        lines = ['{"cpu":900.0,"rss":999999999}', '{"cpu":100.0,"rss":104857600}',
+                 '{"cpu":300.0,"rss":209715200}']
+        r = aggregate_samples(lines, skip_first=True)
+        self.assertAlmostEqual(r["cpu_avg"], 200.0)
+        self.assertAlmostEqual(r["cpu_max"], 300.0)
+        self.assertAlmostEqual(r["rss_max_mb"], 200.0)
+        self.assertEqual(r["n"], 2)
+        self.assertEqual(aggregate_samples(lines[:1], skip_first=True)["n"], 0)
+
     def test_no_samples(self):
         r = aggregate_samples([])
         self.assertIsNone(r["cpu_avg"])
@@ -97,14 +134,70 @@ class SamplesTest(unittest.TestCase):
 
 
 class SummaryRowTest(unittest.TestCase):
-    def test_row_has_13_columns(self):
+    def test_row_has_14_columns(self):
         row = format_row("2026-11-28T14:00:00+07:00", "java", 200,
                          parse_wrk(WRK_SAMPLE), parse_jtl(JTL_SAMPLE),
                          aggregate_samples(['{"cpu":150.5,"rss":104857600}']))
         cells = [c.strip() for c in row.strip().strip("|").split("|")]
         self.assertEqual(cells, ["2026-11-28T14:00:00+07:00", "java", "200",
                                  "30718.12", "0.30", "2.75", "6.04", "0.25",
-                                 "2.00", "40.00", "150.5", "150.5", "100.0"])
+                                 "2.00", "40.00", "25.00", "150.5", "150.5", "100.0"])
+
+    def test_row_matches_summary_header(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "summary.md")) as f:
+            table = [ln for ln in f.read().splitlines() if ln.startswith("|")]
+        self.assertEqual(len(table), 2, "summary.md must hold only header + separator")
+        hdr = [c.strip() for c in table[0].strip().strip("|").split("|")]
+        self.assertEqual(hdr[hdr.index("JMeter p95 ms") + 1], "JMeter err%")
+        self.assertEqual(len(table[1].strip().strip("|").split("|")), len(hdr))
+        row = format_row("t", "go", 200, parse_wrk(WRK_SAMPLE), parse_jtl(JTL_SAMPLE),
+                         aggregate_samples(['{"cpu":1,"rss":1}']))
+        self.assertEqual(len(row.strip().strip("|").split("|")), len(hdr))
+
+    def test_low_samples_tag(self):
+        row = format_row("t", "go", 200, parse_wrk(WRK_SAMPLE), parse_jtl(JTL_SAMPLE),
+                         aggregate_samples(['{"cpu":150.5,"rss":104857600}']), low=True)
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        self.assertEqual(cells[11], "150.5 ⚠ low-samples")
+        self.assertTrue(low_samples(47, 60))
+        self.assertFalse(low_samples(48, 60))
+
+    def _run_main(self, sample_lines, duration_s="60"):
+        d = tempfile.mkdtemp()
+        paths = []
+        for name, body in (("wrk.txt", WRK_SAMPLE), ("r.jtl", JTL_SAMPLE),
+                           ("s.jsonl", "\n".join(sample_lines) + "\n")):
+            p = os.path.join(d, name)
+            with open(p, "w") as f:
+                f.write(body)
+            paths.append(p)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = summary_main(["t", "go", "200", *paths, duration_s])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_main_zero_samples_fails_without_row(self):
+        for lines in ([], ['{"cpu":100.0,"rss":1048576}']):  # only the dropped boundary sample
+            rc, out, err = self._run_main(lines)
+            self.assertNotEqual(rc, 0)
+            self.assertEqual(out, "")
+            self.assertIn("ERROR", err)
+
+    def test_main_low_samples_warns_and_tags(self):
+        rc, out, err = self._run_main(['{"cpu":900,"rss":1}'] + ['{"cpu":100,"rss":1048576}'] * 10)
+        self.assertEqual(rc, 0)
+        self.assertIn("100.0 ⚠ low-samples", out)
+        self.assertIn("only 10 CPU samples", err)
+        self.assertIn("JMeter error rate 25.00%", err)
+
+    def test_main_enough_samples_no_tag(self):
+        rc, out, err = self._run_main(['{"cpu":900,"rss":1}'] + ['{"cpu":100,"rss":1048576}'] * 10,
+                                      duration_s="10")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("low-samples", out + err)
+        cells = [c.strip() for c in out.strip().strip("|").split("|")]
+        self.assertEqual(cells[11:], ["100.0", "100.0", "1.0"])  # 900 boundary sample dropped
 
     def test_row_na_without_samples(self):
         row = format_row("t", "go", 200, parse_wrk(WRK_SAMPLE), parse_jtl(JTL_SAMPLE),

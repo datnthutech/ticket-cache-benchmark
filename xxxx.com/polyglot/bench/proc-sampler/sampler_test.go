@@ -221,6 +221,7 @@ func TestApplyCPUFromDelta(t *testing.T) {
 	h := s.handler()
 	t0 := time.Unix(1000, 0)
 	at := func(sec float64) time.Time { return t0.Add(time.Duration(sec * float64(time.Second))) }
+	s.now = func() time.Time { return at(1.5) } // mẫu at(1) còn mới khi gọi /sample
 
 	// Mẫu đầu tiên của PID: RSS/threads có, CPU chưa có.
 	s.apply(at(0), map[string]Sample{"go": {PID: 42, At: at(0), CPUSeconds: 10, RSSBytes: 2048, Threads: 4}})
@@ -274,6 +275,59 @@ func TestApplyCPUFromDelta(t *testing.T) {
 	_, body = get(t, h, "/metrics")
 	if strings.Contains(body, `bench_process_cpu_percent{lang="go"}`) {
 		t.Errorf("reappearing process must not publish CPU on first sample:\n%s", body)
+	}
+}
+
+func TestSampleStaleReturns503(t *testing.T) {
+	s := newSampler(map[int]string{1: "go"})
+	h := s.handler()
+	t0 := time.Unix(1000, 0)
+	var clock time.Time
+	s.now = func() time.Time { return clock }
+
+	s.apply(t0, map[string]Sample{"go": {PID: 42, At: t0, CPUSeconds: 10, RSSBytes: 2048, Threads: 4}})
+	s.apply(t0.Add(time.Second), map[string]Sample{"go": {PID: 42, At: t0.Add(time.Second), CPUSeconds: 11, RSSBytes: 2048, Threads: 4}})
+
+	clock = t0.Add(time.Second + maxSampleAge) // đúng ngưỡng: vẫn phục vụ
+	if code, body := get(t, h, "/sample?lang=go"); code != 200 {
+		t.Fatalf("fresh sample: status = %d (%s), want 200", code, body)
+	}
+	clock = t0.Add(time.Second + maxSampleAge + time.Millisecond) // tick kẹt: mẫu quá cũ
+	code, body := get(t, h, "/sample?lang=go")
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, "stale") {
+		t.Errorf("stale sample: status = %d body=%q, want 503 stale", code, body)
+	}
+	// Tick mới tới -> lại phục vụ.
+	s.apply(clock, map[string]Sample{"go": {PID: 42, At: clock, CPUSeconds: 12, RSSBytes: 2048, Threads: 4}})
+	if code, _ := get(t, h, "/sample?lang=go"); code != 200 {
+		t.Errorf("after new tick: status = %d, want 200", code)
+	}
+}
+
+func TestStateRecordsSampleTime(t *testing.T) {
+	_, port := listen(t)
+	s := newSampler(map[int]string{port: "java"})
+	before := time.Now()
+	s.tick()
+	s.mu.RLock()
+	st := s.state["java"]
+	s.mu.RUnlock()
+	if st.sampledAt.Before(before) || st.sampledAt.After(time.Now()) {
+		t.Errorf("sampledAt = %v, want within tick", st.sampledAt)
+	}
+}
+
+func TestRunCmdTimeout(t *testing.T) {
+	start := time.Now()
+	_, err := runCmdTimeout(100*time.Millisecond, "sleep", "5")
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("err = %v, want timeout", err)
+	}
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Errorf("runCmdTimeout took %v, want ~100ms", d)
+	}
+	if out, err := runCmdTimeout(execTimeout, "echo", "ok"); err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Errorf("echo: out=%q err=%v", out, err)
 	}
 }
 

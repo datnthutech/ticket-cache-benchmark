@@ -131,8 +131,13 @@ jmeter -n -t "$ROOT/jmeter/test-plans/ticket-detail.jmx" \
 
 # 7. Tổng hợp + append summary.md.
 NOW="$(python3 -I -c 'import datetime; print(datetime.datetime.now().astimezone().isoformat(timespec="seconds"))')"
-ROW="$(python3 -I "$LIB/summary_row.py" "$NOW" "$LANG_NAME" "$CONNS" \
-  "$OUT/wrk.txt" "$OUT/results.jtl" "$OUT/samples.jsonl" 2> >(tee "$OUT/warnings.txt" >&2))"
+# summary_row.py thoát != 0 khi không có mẫu CPU nào (sau khi bỏ mẫu đầu) -> KHÔNG append.
+if ! ROW="$(python3 -I "$LIB/summary_row.py" "$NOW" "$LANG_NAME" "$CONNS" \
+  "$OUT/wrk.txt" "$OUT/results.jtl" "$OUT/samples.jsonl" "$DURATION_S" \
+  2> >(tee "$OUT/warnings.txt" >&2))" || [[ -z "$ROW" ]]; then
+  echo "ERROR: không tổng hợp được dòng kết quả (xem $OUT/warnings.txt) — KHÔNG append vào $SUMMARY." >&2
+  exit 1
+fi
 echo "$ROW" >>"$SUMMARY"
 echo "$ROW" >"$OUT/row.txt"
 echo "✅ Đã append vào $SUMMARY:"
