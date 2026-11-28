@@ -1,0 +1,6 @@
+{
+    "code": 400,
+    "message": "Invalid value for 'ticketId': abc",
+    "data": null,
+    "timestamp": "2026-11-28T13:20:34.658922"
+}

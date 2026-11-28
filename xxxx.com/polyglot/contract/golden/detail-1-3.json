@@ -1,0 +1,21 @@
+{
+    "code": 200,
+    "message": "success",
+    "data": {
+        "id": 3,
+        "ticketId": 1,
+        "name": "Giường nằm khoang 4 VIP",
+        "description": "SE1 - toa 10, khoang 4 VIP",
+        "stockInitial": 100,
+        "stockAvailable": 0,
+        "isStockPrepared": true,
+        "priceOriginal": 2500000,
+        "priceFlash": 1990000,
+        "saleStartTime": "2026-11-27T06:17:06",
+        "saleEndTime": "2026-12-28T06:17:06",
+        "status": "ACTIVE",
+        "soldOut": true,
+        "onSale": false
+    },
+    "timestamp": "2026-11-28T13:20:34.594718"
+}

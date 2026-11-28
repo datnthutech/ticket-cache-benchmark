@@ -48,3 +48,7 @@ benchmark/*.bin
 
 ### IDE ###
 .idea/
+
+### Polyglot benchmark raw output (logs, pid, results) ###
+polyglot/bench/results/*
+!polyglot/bench/results/.gitkeep
