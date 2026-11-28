@@ -17,6 +17,14 @@
             <artifactId>xxxx-controller</artifactId>
             <version>${project.version}</version>
         </dependency>
+
+        <!-- Expose metrics cho Prometheus: /actuator/prometheus -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+            <version>1.15.12</version>
+            <scope>runtime</scope>
+        </dependency>
     </dependencies>
 
 </project>

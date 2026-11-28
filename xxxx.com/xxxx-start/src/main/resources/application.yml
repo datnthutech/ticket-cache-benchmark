@@ -20,7 +20,8 @@ spring:
     type: com.zaxxer.hikari.HikariDataSource
   jpa:
     database: mysql
-    show-sql: true
+    open-in-view: false
+    show-sql: false
     hibernate:
       ddl-auto: none #Không tự đông tạo/ cập nhật bằng thay vì update
     properties:
@@ -79,3 +80,18 @@ management:
   endpoint:
     health:
       show-details: always
+    prometheus:
+      access: read-only # Spring Boot 3.4+: thay cho 'enabled: true' (đã deprecated)
+  # ===== Metrics cho Prometheus / Grafana =====
+  metrics:
+    tags:
+      application: ${spring.application.name} # label application="xxxx.com" trên mọi metric
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true # bật bucket để tính P95/P99 bằng histogram_quantile
+      slo:
+        http.server.requests: 50ms,100ms,200ms,500ms,1s
+  prometheus:
+    metrics:
+      export:
+        enabled: true

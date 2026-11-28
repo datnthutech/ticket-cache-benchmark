@@ -1,0 +1,59 @@
+# Alert rules - xem tại http://localhost:9090/alerts
+groups:
+  - name: ticket-service
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Target {{ $labels.job }} ({{ $labels.instance }}) đang DOWN"
+
+      - alert: HighHttp5xxRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{application="xxxx.com", status=~"5.."}[1m]))
+            /
+          sum(rate(http_server_requests_seconds_count{application="xxxx.com"}[1m])) > 0.05
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tỉ lệ lỗi 5xx > 5% trong 1 phút"
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, uri) (rate(http_server_requests_seconds_bucket{application="xxxx.com"}[1m]))) > 0.5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P95 latency của {{ $labels.uri }} > 500ms"
+
+      - alert: HikariPoolExhausted
+        expr: hikaricp_connections_pending{application="xxxx.com"} > 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Có request đang chờ connection DB (Hikari pool cạn)"
+
+      - alert: JvmHeapHigh
+        expr: |
+          sum(jvm_memory_used_bytes{application="xxxx.com", area="heap"})
+            /
+          sum(jvm_memory_max_bytes{application="xxxx.com", area="heap"}) > 0.85
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "JVM heap sử dụng > 85%"
+
+      - alert: MySQLTooManyConnections
+        expr: mysql_global_status_threads_connected / mysql_global_variables_max_connections > 0.8
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "MySQL connections > 80% max_connections"

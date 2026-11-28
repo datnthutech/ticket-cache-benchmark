@@ -37,3 +37,14 @@ build/
 
 ### Mac OS ###
 .DS_Store
+### Load test results ###
+jmeter/results/
+
+### Local MySQL data volume (never commit) ###
+environment/data/
+
+### Raw vegeta binaries (text reports are committed) ###
+benchmark/*.bin
+
+### IDE ###
+.idea/
