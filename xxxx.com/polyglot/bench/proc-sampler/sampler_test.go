@@ -3,12 +3,14 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParsePs(t *testing.T) {
@@ -24,6 +26,56 @@ func TestParsePs(t *testing.T) {
 	}
 	if threads != 37 {
 		t.Errorf("threads = %v, want 37", threads)
+	}
+}
+
+func TestParsePsCPUTimeField(t *testing.T) {
+	cpu, rss, threads, err := parsePs(" 1:02:03.04  100  5")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if math.Abs(cpu-3723.04) > 1e-9 || rss != 102400 || threads != 5 {
+		t.Errorf("got cpu=%v rss=%v threads=%v", cpu, rss, threads)
+	}
+}
+
+func TestParseCPUTime(t *testing.T) {
+	cases := map[string]float64{
+		"0:01.50":    1.5,
+		"12:34.56":   754.56,
+		"1:02:03.04": 3723.04,
+		"761:18.79":  45678.79, // macOS: phút không giới hạn
+		"2-01:00:00": 2*86400 + 3600,
+		"3.25":       3.25,
+		" 0:01.50\n": 1.5,
+	}
+	for in, want := range cases {
+		got, err := parseCPUTime(in)
+		if err != nil {
+			t.Errorf("parseCPUTime(%q) error: %v", in, err)
+			continue
+		}
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("parseCPUTime(%q) = %v, want %v", in, got, want)
+		}
+	}
+	for _, bad := range []string{"", "abc", "1:xx.00", "1:2:3:4", "x-01:00:00"} {
+		if _, err := parseCPUTime(bad); err == nil {
+			t.Errorf("parseCPUTime(%q) expected error", bad)
+		}
+	}
+}
+
+func TestCPUPercent(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	if got := cpuPercent(10.0, 11.5, t0, t0.Add(time.Second)); math.Abs(got-150.0) > 1e-9 {
+		t.Errorf("1.5s CPU / 1s wall = %v, want 150", got)
+	}
+	if got := cpuPercent(0, 16, t0, t0.Add(2*time.Second)); math.Abs(got-800.0) > 1e-9 {
+		t.Errorf("16s CPU / 2s wall = %v, want 800", got)
+	}
+	if got := cpuPercent(5, 5, t0, t0.Add(time.Second)); got != 0 {
+		t.Errorf("idle = %v, want 0", got)
 	}
 }
 
@@ -79,7 +131,7 @@ func TestSampleOnceSelf(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sampleOnce: %v", err)
 	}
-	if s.RSSBytes <= 0 || s.Threads <= 0 || s.CPU < 0 {
+	if s.RSSBytes <= 0 || s.Threads <= 0 || s.CPUSeconds < 0 {
 		t.Errorf("implausible sample: %+v", s)
 	}
 }
@@ -95,6 +147,7 @@ func get(t *testing.T, h http.Handler, path string) (int, string) {
 func TestMetricsOmitsDeadPort(t *testing.T) {
 	_, livePort := listen(t)
 	s := newSampler(map[int]string{livePort: "java", freePort(t): "rust"})
+	s.tick() // lần đầu: chưa có CPU
 	s.tick()
 
 	code, body := get(t, s.handler(), "/metrics")
@@ -132,6 +185,7 @@ func TestSampleEndpoint(t *testing.T) {
 	_, port := listen(t)
 	s := newSampler(map[int]string{port: "java", freePort(t): "rust"})
 	s.tick()
+	s.tick()
 	h := s.handler()
 
 	code, body := get(t, h, "/sample?lang=java")
@@ -159,5 +213,55 @@ func TestSampleEndpoint(t *testing.T) {
 	}
 	if code, _ := get(t, h, "/sample?lang=cobol"); code != 404 {
 		t.Errorf("unknown lang: status = %d, want 404", code)
+	}
+}
+
+func TestApplyCPUFromDelta(t *testing.T) {
+	s := newSampler(map[int]string{1: "go"})
+	h := s.handler()
+	t0 := time.Unix(1000, 0)
+
+	// Mẫu đầu tiên của PID: RSS/threads có, CPU chưa có.
+	s.apply(t0, map[string]Sample{"go": {PID: 42, CPUSeconds: 10, RSSBytes: 2048, Threads: 4}})
+	_, body := get(t, h, "/metrics")
+	if strings.Contains(body, `bench_process_cpu_percent{lang="go"}`) {
+		t.Errorf("first sample must not publish CPU:\n%s", body)
+	}
+	if !strings.Contains(body, `bench_process_rss_bytes{lang="go"} 2048`) || !strings.Contains(body, `bench_process_threads{lang="go"} 4`) {
+		t.Errorf("first sample must publish rss/threads:\n%s", body)
+	}
+	if code, _ := get(t, h, "/sample?lang=go"); code != http.StatusServiceUnavailable {
+		t.Errorf("/sample before CPU ready: status = %d, want 503", code)
+	}
+
+	// Mẫu thứ hai cùng PID: 1.5s CPU / 1s wall = 150%.
+	s.apply(t0.Add(time.Second), map[string]Sample{"go": {PID: 42, CPUSeconds: 11.5, RSSBytes: 4096, Threads: 4}})
+	_, body = get(t, h, "/metrics")
+	if !strings.Contains(body, `bench_process_cpu_percent{lang="go"} 150`) {
+		t.Errorf("want cpu 150:\n%s", body)
+	}
+	code, js := get(t, h, "/sample?lang=go")
+	if code != 200 || strings.TrimSpace(js) != `{"cpu":150,"rss":4096}` {
+		t.Errorf("/sample = %d %s", code, js)
+	}
+
+	// PID đổi: CPU bị bỏ, chờ mẫu kế tiếp.
+	s.apply(t0.Add(2*time.Second), map[string]Sample{"go": {PID: 77, CPUSeconds: 0.2, RSSBytes: 1024, Threads: 2}})
+	_, body = get(t, h, "/metrics")
+	if strings.Contains(body, `bench_process_cpu_percent{lang="go"}`) {
+		t.Errorf("PID change must drop CPU:\n%s", body)
+	}
+	s.apply(t0.Add(4*time.Second), map[string]Sample{"go": {PID: 77, CPUSeconds: 1.2, RSSBytes: 1024, Threads: 2}})
+	_, body = get(t, h, "/metrics")
+	if !strings.Contains(body, `bench_process_cpu_percent{lang="go"} 50`) {
+		t.Errorf("want cpu 50 after PID change:\n%s", body)
+	}
+
+	// Process biến mất rồi quay lại cùng PID: vẫn phải coi là mẫu đầu.
+	s.apply(t0.Add(5*time.Second), map[string]Sample{})
+	s.apply(t0.Add(6*time.Second), map[string]Sample{"go": {PID: 77, CPUSeconds: 9, RSSBytes: 1024, Threads: 2}})
+	_, body = get(t, h, "/metrics")
+	if strings.Contains(body, `bench_process_cpu_percent{lang="go"}`) {
+		t.Errorf("reappearing process must not publish CPU on first sample:\n%s", body)
 	}
 }

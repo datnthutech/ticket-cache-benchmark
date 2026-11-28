@@ -8,25 +8,77 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// Sample là trạng thái tài nguyên hiện tại của một process.
+// Sample là một lần đọc ps của một process.
+// CPUSeconds là thời gian CPU cộng dồn (user+sys); %CPU tính từ delta giữa hai mẫu.
 type Sample struct {
-	CPU      float64 // %CPU theo ps (có thể > 100 trên máy nhiều nhân)
-	RSSBytes int64
-	Threads  int
+	PID        int
+	CPUSeconds float64
+	RSSBytes   int64
+	Threads    int
 }
 
-// parsePs đọc chuỗi "<%cpu> <rss KiB> <threads>" (khoảng trắng tuỳ ý).
-func parsePs(out string) (cpu float64, rssBytes int64, threads int, err error) {
+// parseCPUTime đọc thời gian CPU dạng [[dd-]hh:]mm:ss.ss (macOS: phút không giới hạn,
+// ví dụ "761:18.79"), hoặc chỉ giây "3.25". Trả về số giây.
+func parseCPUTime(s string) (float64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, fmt.Errorf("parseCPUTime: empty")
+	}
+	days := 0.0
+	if d, rest, ok := strings.Cut(s, "-"); ok {
+		n, err := strconv.ParseUint(d, 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("parseCPUTime days %q: %w", s, err)
+		}
+		days, s = float64(n), rest
+	}
+	parts := strings.Split(s, ":")
+	if len(parts) > 3 {
+		return 0, fmt.Errorf("parseCPUTime %q: too many fields", s)
+	}
+	secs, err := strconv.ParseFloat(parts[len(parts)-1], 64)
+	if err != nil || secs < 0 {
+		return 0, fmt.Errorf("parseCPUTime seconds %q: %v", s, err)
+	}
+	mult := 60.0
+	for i := len(parts) - 2; i >= 0; i-- {
+		n, err := strconv.ParseUint(parts[i], 10, 32)
+		if err != nil {
+			return 0, fmt.Errorf("parseCPUTime %q: %w", s, err)
+		}
+		secs += float64(n) * mult
+		mult *= 60
+	}
+	return days*86400 + secs, nil
+}
+
+// cpuPercent = Δcpu_seconds / Δwall_seconds × 100 (800 = 8 nhân bận hoàn toàn).
+func cpuPercent(prevCPU, curCPU float64, prevWall, curWall time.Time) float64 {
+	wall := curWall.Sub(prevWall).Seconds()
+	if wall <= 0 {
+		return 0
+	}
+	d := curCPU - prevCPU
+	if d < 0 {
+		d = 0
+	}
+	return d / wall * 100
+}
+
+// parsePs đọc chuỗi "<cputime> <rss KiB> <threads>" (khoảng trắng tuỳ ý).
+// cpuSeconds là thời gian CPU cộng dồn tính bằng giây (xem parseCPUTime).
+func parsePs(out string) (cpuSeconds float64, rssBytes int64, threads int, err error) {
 	f := strings.Fields(out)
 	if len(f) != 3 {
 		return 0, 0, 0, fmt.Errorf("parsePs: want 3 fields, got %d in %q", len(f), out)
 	}
-	if cpu, err = strconv.ParseFloat(f[0], 64); err != nil {
+	if cpuSeconds, err = parseCPUTime(f[0]); err != nil {
 		return 0, 0, 0, fmt.Errorf("parsePs cpu: %w", err)
 	}
 	rssKiB, err := strconv.ParseInt(f[1], 10, 64)
@@ -36,7 +88,7 @@ func parsePs(out string) (cpu float64, rssBytes int64, threads int, err error) {
 	if threads, err = strconv.Atoi(f[2]); err != nil {
 		return 0, 0, 0, fmt.Errorf("parsePs threads: %w", err)
 	}
-	return cpu, rssKiB * 1024, threads, nil
+	return cpuSeconds, rssKiB * 1024, threads, nil
 }
 
 // findListenPid trả PID đang LISTEN trên cổng TCP (lsof -nP -iTCP:<port> -sTCP:LISTEN -t).
@@ -53,12 +105,12 @@ func findListenPid(port int) (int, error) {
 	return strconv.Atoi(f[0])
 }
 
-// sampleOnce: ps -o %cpu=,rss= -p <pid>; số thread = số dòng của `ps -M -p <pid>` trừ header.
+// sampleOnce: ps -o time=,rss= -p <pid>; số thread = số dòng của `ps -M -p <pid>` trừ header.
 func sampleOnce(pid int) (Sample, error) {
 	p := strconv.Itoa(pid)
-	cr, err := exec.Command("ps", "-o", "%cpu=,rss=", "-p", p).Output()
+	cr, err := exec.Command("ps", "-o", "time=,rss=", "-p", p).Output()
 	if err != nil {
-		return Sample{}, fmt.Errorf("ps cpu/rss pid %d: %w", pid, err)
+		return Sample{}, fmt.Errorf("ps time/rss pid %d: %w", pid, err)
 	}
 	m, err := exec.Command("ps", "-M", "-p", p).Output()
 	if err != nil {
@@ -74,7 +126,15 @@ func sampleOnce(pid int) (Sample, error) {
 	if err != nil {
 		return Sample{}, err
 	}
-	return Sample{CPU: cpu, RSSBytes: rss, Threads: th}, nil
+	return Sample{PID: pid, CPUSeconds: cpu, RSSBytes: rss, Threads: th}, nil
+}
+
+// langState: trạng thái hiện tại của một lang đang có process.
+type langState struct {
+	last  Sample
+	wall  time.Time
+	cpu   float64
+	cpuOK bool // false cho tới khi có hai mẫu liên tiếp cùng PID
 }
 
 type sampler struct {
@@ -84,8 +144,8 @@ type sampler struct {
 	rss     *prometheus.GaugeVec
 	threads *prometheus.GaugeVec
 
-	mu      sync.RWMutex
-	current map[string]Sample // lang -> sample mới nhất; vắng mặt = không có process
+	mu    sync.RWMutex
+	state map[string]langState // vắng mặt = không có process
 }
 
 func newSampler(ports map[int]string) *sampler {
@@ -93,7 +153,8 @@ func newSampler(ports map[int]string) *sampler {
 		ports: ports,
 		reg:   prometheus.NewRegistry(),
 		cpu: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Name: "bench_process_cpu_percent", Help: "Process CPU percent (ps %cpu) of the app listening on the lang's port.",
+			Name: "bench_process_cpu_percent",
+			Help: "Process CPU percent from delta of cumulative CPU time between samples (100 = one full core).",
 		}, []string{"lang"}),
 		rss: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "bench_process_rss_bytes", Help: "Process resident set size in bytes.",
@@ -101,15 +162,15 @@ func newSampler(ports map[int]string) *sampler {
 		threads: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "bench_process_threads", Help: "Process thread count.",
 		}, []string{"lang"}),
-		current: map[string]Sample{},
+		state: map[string]langState{},
 	}
 	s.reg.MustRegister(s.cpu, s.rss, s.threads)
 	return s
 }
 
-// tick lấy mẫu mọi cổng một lần; xoá label của lang không còn process.
+// tick lấy mẫu mọi cổng một lần rồi apply.
 func (s *sampler) tick() {
-	next := make(map[string]Sample, len(s.ports))
+	obs := make(map[string]Sample, len(s.ports))
 	for port, lang := range s.ports {
 		pid, err := findListenPid(port)
 		if err != nil {
@@ -119,24 +180,38 @@ func (s *sampler) tick() {
 		if err != nil {
 			continue
 		}
-		next[lang] = smp
+		obs[lang] = smp
 	}
+	s.apply(time.Now(), obs)
+}
 
+// apply cập nhật gauge từ các mẫu đo tại thời điểm now.
+// CPU chỉ được publish khi mẫu trước cùng PID tồn tại; lang vắng mặt bị xoá label.
+func (s *sampler) apply(now time.Time, obs map[string]Sample) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	next := make(map[string]langState, len(obs))
 	for _, lang := range s.ports {
-		smp, ok := next[lang]
+		smp, ok := obs[lang]
 		if !ok {
 			s.cpu.DeleteLabelValues(lang)
 			s.rss.DeleteLabelValues(lang)
 			s.threads.DeleteLabelValues(lang)
 			continue
 		}
-		s.cpu.WithLabelValues(lang).Set(smp.CPU)
+		st := langState{last: smp, wall: now}
+		if prev, had := s.state[lang]; had && prev.last.PID == smp.PID && now.After(prev.wall) {
+			st.cpu = cpuPercent(prev.last.CPUSeconds, smp.CPUSeconds, prev.wall, now)
+			st.cpuOK = true
+			s.cpu.WithLabelValues(lang).Set(st.cpu)
+		} else {
+			s.cpu.DeleteLabelValues(lang)
+		}
 		s.rss.WithLabelValues(lang).Set(float64(smp.RSSBytes))
 		s.threads.WithLabelValues(lang).Set(float64(smp.Threads))
+		next[lang] = st
 	}
-	s.current = next
+	s.state = next
 }
 
 func (s *sampler) handler() http.Handler {
@@ -145,17 +220,21 @@ func (s *sampler) handler() http.Handler {
 	mux.HandleFunc("/sample", func(w http.ResponseWriter, r *http.Request) {
 		lang := r.URL.Query().Get("lang")
 		s.mu.RLock()
-		smp, ok := s.current[lang]
+		st, ok := s.state[lang]
 		s.mu.RUnlock()
 		if !ok {
 			http.Error(w, fmt.Sprintf("no process for lang %q", lang), http.StatusNotFound)
+			return
+		}
+		if !st.cpuOK {
+			http.Error(w, fmt.Sprintf("cpu for lang %q not ready (need two samples)", lang), http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(struct {
 			CPU float64 `json:"cpu"`
 			RSS int64   `json:"rss"`
-		}{smp.CPU, smp.RSSBytes})
+		}{st.cpu, st.last.RSSBytes})
 	})
 	return mux
 }
