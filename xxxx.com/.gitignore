@@ -52,3 +52,6 @@ benchmark/*.bin
 ### Polyglot benchmark raw output (logs, pid, results) ###
 polyglot/bench/results/*
 !polyglot/bench/results/.gitkeep
+
+### proc-sampler built binary ###
+polyglot/bench/proc-sampler/proc-sampler
