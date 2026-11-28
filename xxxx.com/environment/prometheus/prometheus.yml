@@ -21,7 +21,45 @@ scrape_configs:
     scrape_interval: 5s
     static_configs:
       - targets: ['host.docker.internal:1122']
+        labels:
+          lang: 'java'
     metrics_path: "/actuator/prometheus"
+
+  # ===== Polyglot benchmark (Go / Rust / .NET) — cùng endpoint detail-v2 =====
+  # Mỗi app expose /metrics với label lang; static label lang đảm bảo target có lang kể cả khi down.
+  - job_name: 'polyglot-go'
+    scrape_interval: 5s
+    honor_labels: true   # app tự gắn lang; tránh exported_lang
+    static_configs:
+      - targets: ['host.docker.internal:1123']
+        labels:
+          lang: 'go'
+    metrics_path: "/metrics"
+
+  - job_name: 'polyglot-rust'
+    scrape_interval: 5s
+    honor_labels: true   # app tự gắn lang; tránh exported_lang
+    static_configs:
+      - targets: ['host.docker.internal:1124']
+        labels:
+          lang: 'rust'
+    metrics_path: "/metrics"
+
+  - job_name: 'polyglot-dotnet'
+    scrape_interval: 5s
+    honor_labels: true   # app tự gắn lang; tránh exported_lang
+    static_configs:
+      - targets: ['host.docker.internal:1125']
+        labels:
+          lang: 'dotnet'
+    metrics_path: "/metrics"
+
+  # proc-sampler (polyglot/bench/proc-sampler) — CPU%/RSS/threads theo process {lang}
+  - job_name: 'proc-sampler'
+    scrape_interval: 2s
+    static_configs:
+      - targets: ['host.docker.internal:9300']
+    metrics_path: "/metrics"
 
   # MySQL
   - job_name: 'mysql'

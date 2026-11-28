@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Load test: GET /ticket/{ticketId}/detail/{detailId}
+  Load test: GET /ticket/{ticketId}/{endpoint}/{detailId}  (endpoint mặc định: detail)
   Tham số truyền qua -J (xem jmeter/scripts/run-jmeter.sh):
-    host, port, ticketId, detailId, threads, rampup, duration (giây)
+    host, port, ticketId, detailId, threads, rampup, duration (giây),
+    endpoint (detail | detail-v2; vd -Jendpoint=detail-v2 cho polyglot benchmark)
 -->
 <jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">
   <hashTree>
@@ -62,8 +63,8 @@
         </elementProp>
       </ThreadGroup>
       <hashTree>
-        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /ticket/{id}/detail/{id}">
-          <stringProp name="HTTPSampler.path">/ticket/${TICKET_ID}/detail/${DETAIL_ID}</stringProp>
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="GET /ticket/{id}/${__P(endpoint,detail)}/{id}">
+          <stringProp name="HTTPSampler.path">/ticket/${TICKET_ID}/${__P(endpoint,detail)}/${DETAIL_ID}</stringProp>
           <stringProp name="HTTPSampler.method">GET</stringProp>
           <boolProp name="HTTPSampler.follow_redirects">true</boolProp>
           <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
