@@ -21,23 +21,11 @@
       {
         "name": "lang",
         "label": "Lang",
-        "type": "query",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "prometheus"
-        },
-        "definition": "query_result(count by(lang)(bench_process_rss_bytes) or count by(lang)(ticket_detail_cache_total))",
-        "query": {
-          "query": "query_result(count by(lang)(bench_process_rss_bytes) or count by(lang)(ticket_detail_cache_total))",
-          "refId": "PrometheusVariableQueryEditor-VariableQuery",
-          "qryType": 3
-        },
-        "regex": "/lang=\"([^\"]+)\"/",
-        "refresh": 2,
-        "sort": 1,
+        "type": "custom",
+        "query": "java,go,rust,dotnet",
         "multi": true,
         "includeAll": true,
-        "allValue": ".*",
+        "allValue": "java|go|rust|dotnet",
         "current": {
           "selected": true,
           "text": [
@@ -47,7 +35,33 @@
             "$__all"
           ]
         },
-        "options": [],
+        "options": [
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          },
+          {
+            "selected": false,
+            "text": "java",
+            "value": "java"
+          },
+          {
+            "selected": false,
+            "text": "go",
+            "value": "go"
+          },
+          {
+            "selected": false,
+            "text": "rust",
+            "value": "rust"
+          },
+          {
+            "selected": false,
+            "text": "dotnet",
+            "value": "dotnet"
+          }
+        ],
         "hide": 0
       }
     ]
@@ -104,7 +118,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
@@ -162,7 +175,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
@@ -233,7 +245,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
@@ -291,7 +302,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
@@ -349,7 +359,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
@@ -420,7 +429,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
@@ -478,7 +486,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
@@ -536,7 +543,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
@@ -607,7 +613,6 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "mean",
             "max",
             "lastNotNull"
           ]
