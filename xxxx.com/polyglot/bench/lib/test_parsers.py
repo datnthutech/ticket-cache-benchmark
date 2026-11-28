@@ -146,11 +146,18 @@ class SummaryRowTest(unittest.TestCase):
     def test_row_matches_summary_header(self):
         here = os.path.dirname(os.path.abspath(__file__))
         with open(os.path.join(here, "..", "summary.md")) as f:
-            table = [ln for ln in f.read().splitlines() if ln.startswith("|")]
-        self.assertEqual(len(table), 2, "summary.md must hold only header + separator")
+            lines = f.read().splitlines()
+        # The run table is the first contiguous block of "|" lines; later sections may add other tables.
+        start = next(i for i, ln in enumerate(lines) if ln.startswith("|"))
+        table = []
+        for ln in lines[start:]:
+            if not ln.startswith("|"):
+                break
+            table.append(ln)
         hdr = [c.strip() for c in table[0].strip().strip("|").split("|")]
         self.assertEqual(hdr[hdr.index("JMeter p95 ms") + 1], "JMeter err%")
-        self.assertEqual(len(table[1].strip().strip("|").split("|")), len(hdr))
+        for ln in table[1:]:  # separator + every appended run row
+            self.assertEqual(len(ln.strip().strip("|").split("|")), len(hdr), ln)
         row = format_row("t", "go", 200, parse_wrk(WRK_SAMPLE), parse_jtl(JTL_SAMPLE),
                          aggregate_samples(['{"cpu":1,"rss":1}']))
         self.assertEqual(len(row.strip().strip("|").split("|")), len(hdr))
