@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,8 +17,11 @@ import (
 
 // Sample là một lần đọc ps của một process.
 // CPUSeconds là thời gian CPU cộng dồn (user+sys); %CPU tính từ delta giữa hai mẫu.
+// At là wall-clock ngay sau khi `ps -o time=` trả về — Δwall của %CPU đo giữa hai At,
+// không phải giữa hai lần tick (tick còn gồm lsof/ps của các cổng khác).
 type Sample struct {
 	PID        int
+	At         time.Time
 	CPUSeconds float64
 	RSSBytes   int64
 	Threads    int
@@ -109,6 +113,7 @@ func findListenPid(port int) (int, error) {
 func sampleOnce(pid int) (Sample, error) {
 	p := strconv.Itoa(pid)
 	cr, err := exec.Command("ps", "-o", "time=,rss=", "-p", p).Output()
+	at := time.Now()
 	if err != nil {
 		return Sample{}, fmt.Errorf("ps time/rss pid %d: %w", pid, err)
 	}
@@ -126,19 +131,19 @@ func sampleOnce(pid int) (Sample, error) {
 	if err != nil {
 		return Sample{}, err
 	}
-	return Sample{PID: pid, CPUSeconds: cpu, RSSBytes: rss, Threads: th}, nil
+	return Sample{PID: pid, At: at, CPUSeconds: cpu, RSSBytes: rss, Threads: th}, nil
 }
 
 // langState: trạng thái hiện tại của một lang đang có process.
 type langState struct {
-	last  Sample
-	wall  time.Time
+	last  Sample // last.At là mốc wall của mẫu CPU
 	cpu   float64
 	cpuOK bool // false cho tới khi có hai mẫu liên tiếp cùng PID
 }
 
 type sampler struct {
 	ports   map[int]string
+	order   []int // các cổng theo thứ tự tăng dần: tick lấy mẫu theo thứ tự cố định
 	reg     *prometheus.Registry
 	cpu     *prometheus.GaugeVec
 	rss     *prometheus.GaugeVec
@@ -164,14 +169,19 @@ func newSampler(ports map[int]string) *sampler {
 		}, []string{"lang"}),
 		state: map[string]langState{},
 	}
+	for port := range ports {
+		s.order = append(s.order, port)
+	}
+	slices.Sort(s.order)
 	s.reg.MustRegister(s.cpu, s.rss, s.threads)
 	return s
 }
 
-// tick lấy mẫu mọi cổng một lần rồi apply.
+// tick lấy mẫu mọi cổng một lần (thứ tự cổng cố định) rồi apply.
 func (s *sampler) tick() {
 	obs := make(map[string]Sample, len(s.ports))
-	for port, lang := range s.ports {
+	for _, port := range s.order {
+		lang := s.ports[port]
 		pid, err := findListenPid(port)
 		if err != nil {
 			continue
@@ -185,9 +195,10 @@ func (s *sampler) tick() {
 	s.apply(time.Now(), obs)
 }
 
-// apply cập nhật gauge từ các mẫu đo tại thời điểm now.
+// apply cập nhật gauge từ các mẫu của một tick (tickTime = lúc tick kết thúc).
+// Δwall của %CPU lấy từ Sample.At; tickTime chỉ dùng thay khi mẫu không có At.
 // CPU chỉ được publish khi mẫu trước cùng PID tồn tại; lang vắng mặt bị xoá label.
-func (s *sampler) apply(now time.Time, obs map[string]Sample) {
+func (s *sampler) apply(tickTime time.Time, obs map[string]Sample) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := make(map[string]langState, len(obs))
@@ -199,9 +210,12 @@ func (s *sampler) apply(now time.Time, obs map[string]Sample) {
 			s.threads.DeleteLabelValues(lang)
 			continue
 		}
-		st := langState{last: smp, wall: now}
-		if prev, had := s.state[lang]; had && prev.last.PID == smp.PID && now.After(prev.wall) {
-			st.cpu = cpuPercent(prev.last.CPUSeconds, smp.CPUSeconds, prev.wall, now)
+		if smp.At.IsZero() {
+			smp.At = tickTime
+		}
+		st := langState{last: smp}
+		if prev, had := s.state[lang]; had && prev.last.PID == smp.PID && smp.At.After(prev.last.At) {
+			st.cpu = cpuPercent(prev.last.CPUSeconds, smp.CPUSeconds, prev.last.At, smp.At)
 			st.cpuOK = true
 			s.cpu.WithLabelValues(lang).Set(st.cpu)
 		} else {

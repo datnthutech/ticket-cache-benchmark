@@ -220,9 +220,10 @@ func TestApplyCPUFromDelta(t *testing.T) {
 	s := newSampler(map[int]string{1: "go"})
 	h := s.handler()
 	t0 := time.Unix(1000, 0)
+	at := func(sec float64) time.Time { return t0.Add(time.Duration(sec * float64(time.Second))) }
 
 	// Mẫu đầu tiên của PID: RSS/threads có, CPU chưa có.
-	s.apply(t0, map[string]Sample{"go": {PID: 42, CPUSeconds: 10, RSSBytes: 2048, Threads: 4}})
+	s.apply(at(0), map[string]Sample{"go": {PID: 42, At: at(0), CPUSeconds: 10, RSSBytes: 2048, Threads: 4}})
 	_, body := get(t, h, "/metrics")
 	if strings.Contains(body, `bench_process_cpu_percent{lang="go"}`) {
 		t.Errorf("first sample must not publish CPU:\n%s", body)
@@ -235,7 +236,7 @@ func TestApplyCPUFromDelta(t *testing.T) {
 	}
 
 	// Mẫu thứ hai cùng PID: 1.5s CPU / 1s wall = 150%.
-	s.apply(t0.Add(time.Second), map[string]Sample{"go": {PID: 42, CPUSeconds: 11.5, RSSBytes: 4096, Threads: 4}})
+	s.apply(at(1), map[string]Sample{"go": {PID: 42, At: at(1), CPUSeconds: 11.5, RSSBytes: 4096, Threads: 4}})
 	_, body = get(t, h, "/metrics")
 	if !strings.Contains(body, `bench_process_cpu_percent{lang="go"} 150`) {
 		t.Errorf("want cpu 150:\n%s", body)
@@ -246,22 +247,57 @@ func TestApplyCPUFromDelta(t *testing.T) {
 	}
 
 	// PID đổi: CPU bị bỏ, chờ mẫu kế tiếp.
-	s.apply(t0.Add(2*time.Second), map[string]Sample{"go": {PID: 77, CPUSeconds: 0.2, RSSBytes: 1024, Threads: 2}})
+	s.apply(at(2), map[string]Sample{"go": {PID: 77, At: at(2), CPUSeconds: 0.2, RSSBytes: 1024, Threads: 2}})
 	_, body = get(t, h, "/metrics")
 	if strings.Contains(body, `bench_process_cpu_percent{lang="go"}`) {
 		t.Errorf("PID change must drop CPU:\n%s", body)
 	}
-	s.apply(t0.Add(4*time.Second), map[string]Sample{"go": {PID: 77, CPUSeconds: 1.2, RSSBytes: 1024, Threads: 2}})
+	s.apply(at(4), map[string]Sample{"go": {PID: 77, At: at(4), CPUSeconds: 1.2, RSSBytes: 1024, Threads: 2}})
 	_, body = get(t, h, "/metrics")
 	if !strings.Contains(body, `bench_process_cpu_percent{lang="go"} 50`) {
 		t.Errorf("want cpu 50 after PID change:\n%s", body)
 	}
 
+	// Thời điểm tick khác thời điểm ps chạy: CPU phải dùng Sample.At.
+	// Tick cách nhau đúng 1s (5 -> 6) nhưng ps đọc ở 4.9 và 6.15 (Δ=1.25s):
+	// 1.0s CPU / 1.25s = 80% (dùng thời gian tick sẽ ra 100%).
+	s.apply(at(5), map[string]Sample{"go": {PID: 77, At: at(4.9), CPUSeconds: 2.0, RSSBytes: 1024, Threads: 2}})
+	s.apply(at(6), map[string]Sample{"go": {PID: 77, At: at(6.15), CPUSeconds: 3.0, RSSBytes: 1024, Threads: 2}})
+	_, body = get(t, h, "/metrics")
+	if !strings.Contains(body, `bench_process_cpu_percent{lang="go"} 80`+"\n") {
+		t.Errorf("want cpu 80 from Sample.At delta:\n%s", body)
+	}
+
 	// Process biến mất rồi quay lại cùng PID: vẫn phải coi là mẫu đầu.
-	s.apply(t0.Add(5*time.Second), map[string]Sample{})
-	s.apply(t0.Add(6*time.Second), map[string]Sample{"go": {PID: 77, CPUSeconds: 9, RSSBytes: 1024, Threads: 2}})
+	s.apply(at(7), map[string]Sample{})
+	s.apply(at(8), map[string]Sample{"go": {PID: 77, At: at(8), CPUSeconds: 9, RSSBytes: 1024, Threads: 2}})
 	_, body = get(t, h, "/metrics")
 	if strings.Contains(body, `bench_process_cpu_percent{lang="go"}`) {
 		t.Errorf("reappearing process must not publish CPU on first sample:\n%s", body)
+	}
+}
+
+func TestSampleOnceSetsAt(t *testing.T) {
+	before := time.Now()
+	smp, err := sampleOnce(os.Getpid())
+	after := time.Now()
+	if err != nil {
+		t.Fatalf("sampleOnce: %v", err)
+	}
+	if smp.At.Before(before) || smp.At.After(after) {
+		t.Errorf("At = %v, want within [%v, %v]", smp.At, before, after)
+	}
+}
+
+func TestPortsIteratedInSortedOrder(t *testing.T) {
+	s := newSampler(map[int]string{1125: "dotnet", 1122: "java", 1124: "rust", 1123: "go"})
+	want := []int{1122, 1123, 1124, 1125}
+	if len(s.order) != len(want) {
+		t.Fatalf("order = %v, want %v", s.order, want)
+	}
+	for i := range want {
+		if s.order[i] != want[i] {
+			t.Fatalf("order = %v, want %v", s.order, want)
+		}
 	}
 }
