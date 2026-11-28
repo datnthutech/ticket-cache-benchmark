@@ -24,6 +24,11 @@ pub fn lock_key(lang: &str, ticket_id: i64, detail_id: i64) -> String {
     format!("PRO_LOCK:TICKET:{lang}:ITEM:{ticket_id}:{detail_id}")
 }
 
+/// A cached "not found" (`data == None`) becomes `None`; otherwise the same `Arc` is returned.
+fn found(v: Arc<CacheValue>) -> Option<Arc<CacheValue>> {
+    v.data.is_some().then_some(v)
+}
+
 pub struct Service<L: L1, S: Store, K: Locker, R: Repo> {
     l1: L,
     store: S,
@@ -52,17 +57,19 @@ impl<L: L1, S: Store, K: Locker, R: Repo> Service<L, S, K, R> {
         }
     }
 
-    /// `Ok(None)` when the detail does not exist (or belongs to another ticket).
+    /// `Ok(None)` when the detail does not exist (or belongs to another ticket);
+    /// `Ok(Some(v))` guarantees `v.data.is_some()`. A cache hit returns the cached `Arc`
+    /// itself (no `TicketDetail` clone on the hot path).
     pub async fn get_detail(
         &self,
         ticket_id: i64,
         detail_id: i64,
-    ) -> anyhow::Result<Option<TicketDetail>> {
+    ) -> anyhow::Result<Option<Arc<CacheValue>>> {
         let key = cache_key(&self.lang, ticket_id, detail_id);
 
         // 1-2. local -> Redis; a hit (even with data == None) is final.
         if let Some(cached) = self.get_from_cache(&key).await? {
-            return Ok(cached.data.clone());
+            return Ok(found(cached));
         }
 
         // 3. distributed lock: only one request (across instances) goes to the DB for this key.
@@ -75,11 +82,17 @@ impl<L: L1, S: Store, K: Locker, R: Repo> Service<L, S, K, R> {
             // waited too long: last cache try, then read the DB directly (degrade), no cache write.
             eprintln!("WARN Cannot acquire lock, fallback DB: key={key}");
             if let Some(cached) = self.get_from_cache(&key).await? {
-                return Ok(cached.data.clone());
+                return Ok(found(cached));
             }
-            return self
+            let detail = self
                 .load_from_db(ticket_id, detail_id, CacheSource::DbFallback)
-                .await;
+                .await?;
+            return Ok(detail.map(|d| {
+                Arc::new(CacheValue {
+                    data: Some(d),
+                    version: chrono::Utc::now().timestamp_millis(),
+                })
+            }));
         };
 
         let result = self.load_locked(key, ticket_id, detail_id).await;
@@ -95,22 +108,22 @@ impl<L: L1, S: Store, K: Locker, R: Repo> Service<L, S, K, R> {
         key: String,
         ticket_id: i64,
         detail_id: i64,
-    ) -> anyhow::Result<Option<TicketDetail>> {
+    ) -> anyhow::Result<Option<Arc<CacheValue>>> {
         // 4-5. double-check: the previous lock holder may have filled the cache.
         if let Some(cached) = self.get_from_cache(&key).await? {
-            return Ok(cached.data.clone());
+            return Ok(found(cached));
         }
         // 6. DB
         let detail = self
             .load_from_db(ticket_id, detail_id, CacheSource::Db)
             .await?;
         // 7. cache null results too (anti cache-penetration)
-        let value = CacheValue {
-            data: detail.clone(),
+        let value = Arc::new(CacheValue {
+            data: detail,
             version: chrono::Utc::now().timestamp_millis(),
-        };
-        self.put_to_cache(key, value).await?;
-        Ok(detail)
+        });
+        self.put_to_cache(key, value.clone()).await?;
+        Ok(found(value))
     }
 
     /// L1 first, then Redis (filling L1 on a Redis hit).
@@ -128,7 +141,7 @@ impl<L: L1, S: Store, K: Locker, R: Repo> Service<L, S, K, R> {
         Ok(Some(v))
     }
 
-    async fn put_to_cache(&self, key: String, value: CacheValue) -> anyhow::Result<()> {
+    async fn put_to_cache(&self, key: String, value: Arc<CacheValue>) -> anyhow::Result<()> {
         let ttl = if value.data.is_some() {
             // +0..59s jitter so keys do not expire together (anti cache-avalanche)
             REDIS_TTL + Duration::from_secs(rand::random_range(0..60))
@@ -136,7 +149,7 @@ impl<L: L1, S: Store, K: Locker, R: Repo> Service<L, S, K, R> {
             REDIS_NULL_TTL
         };
         self.store.set(&key, &value, ttl).await?;
-        self.l1.put(key, Arc::new(value)).await;
+        self.l1.put(key, value).await;
         Ok(())
     }
 
@@ -337,10 +350,29 @@ mod tests {
         svc.get_detail(1, 1).await.unwrap();
         // first call: getFromCache + double-check after lock (as Java)
         let gets_after_first = e.store.gets();
-        let d = svc.get_detail(1, 1).await.unwrap().expect("detail");
+        let v = svc.get_detail(1, 1).await.unwrap().expect("detail");
+        let d = v.data.as_ref().unwrap();
         assert_eq!(d.id, 1);
         assert_eq!(e.store.gets(), gets_after_first, "store.get on L1 hit");
         assert_eq!(e.repo.calls(), 1);
+        assert_eq!(e.counter.get(CacheSource::Local), 1);
+    }
+
+    #[tokio::test]
+    async fn l1_hit_returns_cached_arc_without_clone() {
+        let e = Env::new();
+        let svc = e.svc();
+        let first = svc.get_detail(1, 1).await.unwrap().expect("detail");
+        let cached = e.l1.m.lock().unwrap()[&cache_key("rust", 1, 1)].clone();
+        assert!(
+            Arc::ptr_eq(&first, &cached),
+            "DB load must return the Arc put into L1"
+        );
+        let hit = svc.get_detail(1, 1).await.unwrap().expect("detail");
+        assert!(
+            Arc::ptr_eq(&hit, &cached),
+            "L1 hit must return the cached Arc itself"
+        );
         assert_eq!(e.counter.get(CacheSource::Local), 1);
     }
 
@@ -355,7 +387,8 @@ mod tests {
             },
         );
         let svc = e.svc();
-        let d = svc.get_detail(1, 1).await.unwrap().expect("detail");
+        let v = svc.get_detail(1, 1).await.unwrap().expect("detail");
+        let d = v.data.as_ref().unwrap();
         assert_eq!(d.id, 1);
         assert_eq!(e.repo.calls(), 0);
         assert_eq!(e.counter.get(CacheSource::Redis), 1);
@@ -372,8 +405,9 @@ mod tests {
     #[tokio::test]
     async fn miss_loads_db_and_puts_cache() {
         let e = Env::new();
-        let d = e.svc().get_detail(1, 1).await.unwrap().expect("detail");
-        assert_eq!(d, sample_detail());
+        let v = e.svc().get_detail(1, 1).await.unwrap().expect("detail");
+        let d = v.data.as_ref().unwrap();
+        assert_eq!(d, &sample_detail());
         assert_eq!(e.repo.calls(), 1);
         assert_eq!(e.counter.get(CacheSource::Db), 1);
 
@@ -440,7 +474,8 @@ mod tests {
             },
             FakeRepo::default(),
         );
-        let d = e.svc().get_detail(1, 1).await.unwrap().expect("detail");
+        let v = e.svc().get_detail(1, 1).await.unwrap().expect("detail");
+        let d = v.data.as_ref().unwrap();
         assert_eq!(d.id, 1);
         assert_eq!(e.repo.calls(), 1);
         assert_eq!(e.counter.get(CacheSource::DbFallback), 1);
@@ -463,7 +498,8 @@ mod tests {
                 version: 1,
             }),
         ]);
-        let d = e.svc().get_detail(1, 1).await.unwrap().expect("detail");
+        let v = e.svc().get_detail(1, 1).await.unwrap().expect("detail");
+        let d = v.data.as_ref().unwrap();
         assert_eq!(d.id, 1);
         assert_eq!(e.repo.calls(), 0);
         assert_eq!(e.unlocks(), 1);

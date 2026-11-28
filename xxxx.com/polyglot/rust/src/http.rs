@@ -15,17 +15,19 @@ use chrono::{Local, NaiveDateTime};
 use serde::Serialize;
 
 use crate::metrics::Metrics;
-use crate::model::{TicketDetail, local_date_time, to_dto};
+use crate::model::{CacheValue, local_date_time, to_dto};
 use crate::ports::{L1, Locker, Repo, Store};
 use crate::service::Service;
 
 /// The core service as seen by the HTTP layer (faked in tests).
+/// `Ok(Some(v))` with `v.data == Some(..)` = found (the cached `Arc` is shared, never cloned);
+/// `Ok(None)` or `v.data == None` = not found.
 pub trait DetailService: Send + Sync + 'static {
     fn get_detail(
         &self,
         ticket_id: i64,
         detail_id: i64,
-    ) -> impl Future<Output = anyhow::Result<Option<TicketDetail>>> + Send;
+    ) -> impl Future<Output = anyhow::Result<Option<Arc<CacheValue>>>> + Send;
 }
 
 impl<L, S, K, R> DetailService for Service<L, S, K, R>
@@ -39,7 +41,7 @@ where
         &self,
         ticket_id: i64,
         detail_id: i64,
-    ) -> impl Future<Output = anyhow::Result<Option<TicketDetail>>> + Send {
+    ) -> impl Future<Output = anyhow::Result<Option<Arc<CacheValue>>>> + Send {
         Service::get_detail(self, ticket_id, detail_id)
     }
 }
@@ -122,11 +124,13 @@ async fn serve_detail<D: DetailService>(
     };
 
     match svc.get_detail(ticket_id, detail_id).await {
-        Ok(Some(d)) => {
+        // DTO borrows from the cached value: no TicketDetail clone per request
+        Ok(Some(v)) if v.data.is_some() => {
+            let d = v.data.as_ref().expect("checked is_some");
             let now = Local::now().naive_local();
-            json(StatusCode::OK, "success", Some(to_dto(&d, now)), now)
+            json(StatusCode::OK, "success", Some(to_dto(d, now)), now)
         }
-        Ok(None) => error(
+        Ok(_) => error(
             StatusCode::NOT_FOUND,
             &format!("Ticket detail not found: ticketId={ticket_id}, detailId={detail_id}"),
         ),

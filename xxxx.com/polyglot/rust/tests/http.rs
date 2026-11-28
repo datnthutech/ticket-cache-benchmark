@@ -13,12 +13,12 @@ use tower::ServiceExt;
 
 use ticketbench::http::{DetailService, router};
 use ticketbench::metrics::{DETAIL_ROUTE, LATENCY_BUCKETS, Metrics};
-use ticketbench::model::{TicketDetail, local_date_time};
+use ticketbench::model::{CacheValue, TicketDetail, local_date_time};
 use ticketbench::ports::{CacheSource, Counter};
 
 #[derive(Default)]
 struct FakeService {
-    data: HashMap<(i64, i64), TicketDetail>,
+    data: HashMap<(i64, i64), Arc<CacheValue>>,
     fail: bool,
 }
 
@@ -27,7 +27,7 @@ impl DetailService for FakeService {
         &self,
         ticket_id: i64,
         detail_id: i64,
-    ) -> anyhow::Result<Option<TicketDetail>> {
+    ) -> anyhow::Result<Option<Arc<CacheValue>>> {
         if self.fail {
             anyhow::bail!("boom");
         }
@@ -58,7 +58,13 @@ fn detail1() -> TicketDetail {
 
 fn with_detail1() -> FakeService {
     FakeService {
-        data: HashMap::from([((1, 1), detail1())]),
+        data: HashMap::from([(
+            (1, 1),
+            Arc::new(CacheValue {
+                data: Some(detail1()),
+                version: 1,
+            }),
+        )]),
         fail: false,
     }
 }
@@ -170,6 +176,26 @@ async fn ok_compact_body() {
         "timestamp {ts}"
     );
     assert!(!ts.contains(['Z', '+']), "timestamp has offset: {ts}");
+}
+
+#[tokio::test]
+async fn cached_null_value_is_404() {
+    let s = TestServer::new(FakeService {
+        data: HashMap::from([(
+            (1, 2),
+            Arc::new(CacheValue {
+                data: None,
+                version: 1,
+            }),
+        )]),
+        fail: false,
+    });
+    let (code, body) = s.get("/ticket/1/detail-v2/2").await;
+    assert_eq!(code, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(
+        json(&body)["message"],
+        "Ticket detail not found: ticketId=1, detailId=2"
+    );
 }
 
 #[tokio::test]

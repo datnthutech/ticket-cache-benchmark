@@ -109,8 +109,8 @@ async fn concurrent_miss_loads_db_once() {
         })
         .collect();
     for t in tasks {
-        let d = t.await.unwrap().expect("get_detail").expect("detail 1");
-        assert_eq!(d.id, 1);
+        let v = t.await.unwrap().expect("get_detail").expect("detail 1");
+        assert_eq!(v.data.as_ref().expect("data").id, 1);
     }
 
     assert_eq!(
