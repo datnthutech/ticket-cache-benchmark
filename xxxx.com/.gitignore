@@ -48,3 +48,24 @@ benchmark/*.bin
 
 ### IDE ###
 .idea/
+
+### Polyglot benchmark raw output (logs, pid, results) ###
+polyglot/bench/results/*
+!polyglot/bench/results/.gitkeep
+# run-bench.sh run dirs: only text outputs (*.txt) may be committed
+!polyglot/bench/results/*/
+polyglot/bench/results/*/*
+!polyglot/bench/results/*/*.txt
+
+### Polyglot app build outputs ###
+polyglot/go/bin/
+polyglot/rust/target/
+polyglot/dotnet/**/bin/
+polyglot/dotnet/**/obj/
+polyglot/dotnet/out/
+
+### proc-sampler built binary ###
+polyglot/bench/proc-sampler/proc-sampler
+
+### Python bytecode ###
+__pycache__/

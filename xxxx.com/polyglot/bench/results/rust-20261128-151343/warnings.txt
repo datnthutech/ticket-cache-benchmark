@@ -1,0 +1,1 @@
+WARNING: wrk req/s 64932.57 > JMeter req/s 53743.76 x 1.2 — JMeter có thể đang là nút cổ chai

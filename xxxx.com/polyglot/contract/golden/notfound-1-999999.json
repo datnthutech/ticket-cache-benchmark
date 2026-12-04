@@ -1,0 +1,6 @@
+{
+    "code": 404,
+    "message": "Ticket detail not found: ticketId=1, detailId=999999",
+    "data": null,
+    "timestamp": "2026-11-28T13:20:34.627677"
+}

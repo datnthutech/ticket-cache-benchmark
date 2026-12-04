@@ -1,0 +1,27 @@
+Running 30s test @ http://localhost:1123/ticket/1/detail-v2/1
+  4 threads and 200 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     3.80ms  622.70us  30.53ms   95.25%
+    Req/Sec    13.16k   568.68    15.00k    92.67%
+  Latency Distribution
+     50%    3.76ms
+     75%    3.89ms
+     90%    4.05ms
+     99%    5.17ms
+  1571061 requests in 30.01s, 785.09MB read
+Requests/sec:  52350.38
+Transfer/sec:     26.16MB
+
+------------- Summary -------------
+Requests      : 1571061
+Duration      : 30.01s
+RPS           : 52350.38
+P50           : 3.76 ms
+P75           : 3.89 ms
+P90           : 4.05 ms
+P95           : 4.20 ms
+P99           : 5.17 ms
+P99.9         : 11.39 ms
+Max latency   : 30.53 ms
+Errors        : connect=0 read=0 write=0 timeout=0 non2xx=0
+Error rate    : 0.00%

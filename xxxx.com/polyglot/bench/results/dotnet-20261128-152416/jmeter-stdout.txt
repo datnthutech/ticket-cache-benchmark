@@ -1,0 +1,15 @@
+WARN StatusConsoleListener The use of package scanning to locate plugins is deprecated and will be removed in a future release
+WARN StatusConsoleListener The use of package scanning to locate plugins is deprecated and will be removed in a future release
+WARN StatusConsoleListener The use of package scanning to locate plugins is deprecated and will be removed in a future release
+WARN StatusConsoleListener The use of package scanning to locate plugins is deprecated and will be removed in a future release
+Creating summariser <summary>
+Created the tree successfully using /Users/tiendat/Desktop/LearnFol/Back-End/Java/senior-be/java-upgrade/.claude/worktrees/polyglot-benchmark/xxxx.com/jmeter/test-plans/ticket-detail.jmx
+Starting standalone test @ 2026 Nov 28 15:25:47 ICT (1795854347191)
+Waiting for possible Shutdown/StopTestNow/HeapDump/ThreadDump message on port 4445
+summary + 624768 in 00:00:13 = 49136.3/s Avg:     3 Min:     0 Max:    47 Err:     0 (0.00%) Active: 200 Started: 200 Finished: 0
+summary + 1645585 in 00:00:30 = 54852.8/s Avg:     3 Min:     0 Max:    47 Err:     0 (0.00%) Active: 200 Started: 200 Finished: 0
+summary = 2270353 in 00:00:43 = 53151.2/s Avg:     3 Min:     0 Max:    47 Err:     0 (0.00%)
+summary + 959591 in 00:00:17 = 55378.1/s Avg:     3 Min:     0 Max:    40 Err:     0 (0.00%) Active: 0 Started: 200 Finished: 200
+summary = 3229944 in 00:01:00 = 53793.0/s Avg:     3 Min:     0 Max:    47 Err:     0 (0.00%)
+Tidying up ...    @ 2026 Nov 28 15:26:47 ICT (1795854407329)
+... end of run

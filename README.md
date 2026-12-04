@@ -84,6 +84,19 @@ echo "GET http://localhost:1122/ticket/1/detail-v2/1" \
 
 wrk and JMeter scripts are in [`xxxx.com/jmeter/`](xxxx.com/jmeter/). Turn off `spring.jpa.show-sql` before load testing.
 
+## Polyglot comparison: same V2 flow in Go, Rust and .NET
+
+The V2 flow was rewritten in Go, Rust and .NET with the same algorithm: L1 10 s, Redis 10 min + jitter, lock wait 1 s / lease 5 s, double-check, null caching. Every rewrite returns the same JSON as Java. Each app then ran alone under max load: hot key, 200 connections, 60 s, median of 3 runs. Everything ran on the same M1 Pro: the app, the load generator, MySQL and Redis.
+
+| | wrk req/s | vs Java | p99 | CPU | req/s per core | RSS |
+|---|---|---|---|---|---|---|
+| Java 21 (Spring Boot) | 38,124 | 1.00× | 8.99 ms | 367% | 10,388 | 457 MB |
+| Go (net/http) | 51,773 | 1.36× | 6.09 ms | 297% | 17,450 | 40 MB |
+| .NET 11 (Minimal API) | 61,020 | 1.60× | 5.23 ms | 353% | 17,276 | 92 MB |
+| Rust (axum) | 64,933 | 1.70× | 3.92 ms | 204% | 31,799 | 30 MB |
+
+The load generator shares the CPU with the apps. Rust used only about 2 cores, so its real ceiling is higher than this table shows. Per-core throughput is the fairer comparison. Method, caveats and raw rows: [`xxxx.com/polyglot/bench/summary.md`](xxxx.com/polyglot/bench/summary.md). How to run: [`xxxx.com/polyglot/README.md`](xxxx.com/polyglot/README.md).
+
 ## Next steps
 
 - Repeat the test with many keys (realistic hit ratio) instead of one hot key
