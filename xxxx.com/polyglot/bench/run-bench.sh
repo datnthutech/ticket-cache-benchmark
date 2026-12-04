@@ -128,6 +128,9 @@ jmeter -n -t "$ROOT/jmeter/test-plans/ticket-detail.jmx" \
   -Jhost=localhost -Jport="$PORT" -Jendpoint=detail-v2 -JticketId=1 -JdetailId=1 \
   -Jthreads="$JMETER_THREADS" -Jrampup="$JMETER_RAMPUP" -Jduration="$DURATION_S" \
   -l "$OUT/results.jtl" -j "$OUT/jmeter.log" -e -o "$OUT/jmeter-report" >"$OUT/jmeter-stdout.txt"
+# File này được commit: thay đường dẫn tuyệt đối của repo bằng <repo> để không lộ thư mục home.
+REPO="$(dirname "$ROOT")"
+sed -i '' "s|$REPO|<repo>|g" "$OUT/jmeter-stdout.txt"
 
 # 7. Tổng hợp + append summary.md.
 NOW="$(python3 -I -c 'import datetime; print(datetime.datetime.now().astimezone().isoformat(timespec="seconds"))')"
