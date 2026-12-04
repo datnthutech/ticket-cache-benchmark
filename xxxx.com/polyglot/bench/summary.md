@@ -25,8 +25,8 @@ warm-up/đo). `⚠ low-samples` ở CPU avg = ít hơn 0.8 × số giây đo m�
 
 Máy: Apple M1 Pro 8 nhân / 16 GB, macOS. App, wrk/JMeter, MySQL và Redis (Docker) chạy **chung một máy**.
 Kịch bản A: 1 hot key `/ticket/1/detail-v2/1`, ~100% trúng L1. 200 kết nối (wrk `-t4 -c200`), đo 60s
-sau 30s warm-up, mỗi lần chỉ bật 1 app. Mức 200 kết nối chọn từ bước dò ở `sweep.md`: Java và Go
-không tăng quá 5% khi vượt 200.
+sau 30s warm-up, mỗi lần chỉ bật 1 app. Mức 200 kết nối được kiểm bằng bước dò ở `sweep.md`: không ngôn ngữ nào trong 4
+tăng quá 5% khi vượt 200.
 
 | | wrk req/s | so với Java | p50 ms | p95 ms | p99 ms | CPU avg | req/s trên 1 nhân CPU | RSS max | JMeter req/s |
 |---|---|---|---|---|---|---|---|---|---|
@@ -43,10 +43,12 @@ Error rate là 0% ở tất cả 12 lượt (cả wrk và JMeter). Sau 3 lượt
 - **Số req/s của các app nhanh bị máy tạo tải giới hạn.** Không app nào dùng hết 8 nhân CPU: Rust chỉ dùng
   khoảng 2 nhân, vì wrk (4 thread), JMeter và Docker chạy chung máy. Trần req/s thật của Rust, và có thể của
   .NET, còn cao hơn số đo được. Muốn so hiệu quả công bằng hơn thì xem cột **req/s trên 1 nhân CPU** (= req/s ÷ CPU).
-- **JMeter thấp hơn wrk 8–15% với Rust và .NET.** Lý do: JMeter tốn CPU nhiều hơn wrk, và req/s của JMeter
+- **JMeter thấp hơn wrk 12–17% với Rust và .NET (median: .NET 12%, Rust 15%).** Lý do: JMeter tốn CPU nhiều hơn wrk, và req/s của JMeter
   tính cả 5s ramp-up. run-bench đã cảnh báo trường hợp này.
 - **Cùng thuật toán, nhưng mỗi ngôn ngữ dùng thư viện riêng.** L1: Caffeine / otter / MemoryCache / moka.
   Go, Rust, .NET tạo sẵn counter khi khởi động; Java V2 tra counter ở mỗi request (ruling R6, theo JFR chỉ
   chiếm ~1% CPU). .NET tái dùng buffer serialize theo từng thread.
+- **Sửa sau khi đo (2026-12-04):** app Rust không khởi động được ngay sau khi MySQL restart (thiếu feature
+  `mysql-rsa` của sqlx). Bản sửa chỉ ảnh hưởng bước đăng nhập MySQL; số trong bảng đo trước bản sửa.
 - **Histogram latency trên Grafana dùng chung 67 bucket của Java** (`contract/latency-buckets.txt`), nên
   percentile trên dashboard `polyglot-compare` so trực tiếp được giữa các ngôn ngữ.

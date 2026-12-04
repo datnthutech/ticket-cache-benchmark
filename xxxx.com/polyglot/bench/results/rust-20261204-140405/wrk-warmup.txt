@@ -1,0 +1,8 @@
+Running 15s test @ http://localhost:1124/ticket/1/detail-v2/1
+  4 threads and 500 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     7.76ms  583.83us  23.30ms   93.49%
+    Req/Sec    16.12k   567.15    17.48k    88.00%
+  962870 requests in 15.01s, 481.17MB read
+Requests/sec:  64137.74
+Transfer/sec:     32.05MB
