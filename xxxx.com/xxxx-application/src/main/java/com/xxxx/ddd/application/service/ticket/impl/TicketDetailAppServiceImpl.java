@@ -71,7 +71,8 @@ public class TicketDetailAppServiceImpl implements TicketDetailAppService {
 
     @Override
     public TicketDetailDTO getTicketDetailByIdV2(Long ticketId, Long detailId) {
-        // Max: ? req/s  (đo lại bằng vegeta với /ticket/{ticketId}/detail-v2/{detailId})
+        // Max: 30718.12 req/s  (đo lại bằng vegeta với /ticket/{ticketId}/detail-v2/{detailId})
+        // 3687267 requests in 2.00m, 2.28GB read
         return toResponse(getTicketDetailWithCache(ticketId, detailId), ticketId, detailId);
     }
 
