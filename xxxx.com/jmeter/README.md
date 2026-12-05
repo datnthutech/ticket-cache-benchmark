@@ -1,5 +1,7 @@
 # Performance test (JMeter + wrk)
 
+> Hướng dẫn đầy đủ cách chạy app và đo với từng tùy chọn: [BENCHMARK_GUIDE.md](../BENCHMARK_GUIDE.md).
+
 ```
 jmeter/
 ├── test-plans/ticket-detail.jmx   # JMeter test plan: GET /ticket/{ticketId}/detail/{detailId}
