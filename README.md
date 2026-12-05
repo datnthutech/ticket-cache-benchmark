@@ -103,7 +103,12 @@ CPU 100% means one busy core; the machine has 8.
 
 | | |
 |---|---|
-| Machine | Apple M1 Pro (8 cores, 16 GB), macOS. App, load generator, MySQL and Redis (Docker) on the same laptop |
+| Machine | MacBook Pro 14-inch, 2021 (`MacBookPro18,3`) |
+| Chip / RAM | Apple M1 Pro, 8 cores (6 performance + 2 efficiency), 16 GB |
+| OS | macOS Golden Gate 27.0.1 |
+| Runtimes | JDK 21.0.8 (Corretto), Go 1.27.1, Rust 1.100.1, .NET SDK 11.0.100 |
+| Tools | wrk 4.2.0, JMeter 5.6.3, Docker 29.7.2 (VM with 8 CPUs, about 2 GB RAM) |
+| Layout | the apps run natively on macOS; MySQL, Redis, Prometheus and Grafana run in Docker; the load generator is on the same laptop |
 | Request | `GET /ticket/1/detail-v2/1`, one hot key |
 | Load | max load, 200 connections: wrk (`-t4 -c200`), then JMeter (200 threads, 5 s ramp-up) |
 | Duration | 30 s warm-up (not counted), 60 s measured, 3 runs per language, one app running at a time |

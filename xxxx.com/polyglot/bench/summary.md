@@ -55,6 +55,10 @@ Error rate là 0% ở tất cả 12 lượt (cả wrk và JMeter). Sau 3 lượt
 
 ## Lượt đo lại 2026-12-05 (đã tắt app nặng)
 
+**Máy đo:** MacBook Pro 14-inch 2021 (`MacBookPro18,3`), chip Apple M1 Pro 8 nhân (6 hiệu năng + 2 tiết kiệm điện),
+RAM 16 GB, macOS Golden Gate 27.0.1. JDK 21.0.8 (Corretto), Go 1.27.1, Rust 1.100.1, .NET SDK 11.0.100, wrk 4.2.0,
+JMeter 5.6.3, Docker 29.7.2 (máy ảo 8 CPU, khoảng 2 GB RAM).
+
 Cùng cấu hình với lần 2026-11-28 (200 kết nối, warm-up 30s, đo 60s, 3 lượt mỗi ngôn ngữ, mỗi lúc 1 app), gồm bản sửa
 `mysql-rsa` của Rust. Error 0% ở cả 12 lượt; chênh lệch wrk req/s giữa 3 lượt của mỗi ngôn ngữ không quá 1.3%.
 macOS vẫn chạy nền XProtect/Spotlight ở một số thời điểm. Một lượt đo trước đó trong cùng ngày bị nhiễu do tải nền nên không đưa vào đây.

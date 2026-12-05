@@ -2,6 +2,20 @@
 
 Mọi lệnh chạy từ thư mục `xxxx.com/`.
 
+## Máy dùng để đo số liệu tham chiếu (2026-12-05)
+
+| Mục | Cấu hình |
+|---|---|
+| Máy | MacBook Pro 14-inch 2021 (`MacBookPro18,3`) |
+| Chip | Apple M1 Pro, 8 nhân (6 hiệu năng + 2 tiết kiệm điện) |
+| RAM | 16 GB |
+| Hệ điều hành | macOS Golden Gate 27.0.1 |
+| Runtime | JDK 21.0.8 (Corretto), Go 1.27.1, Rust 1.100.1, .NET SDK 11.0.100 |
+| Công cụ | wrk 4.2.0, JMeter 5.6.3, Docker 29.7.2 (máy ảo 8 CPU, khoảng 2 GB RAM) |
+
+App chạy trực tiếp trên macOS; MySQL, Redis, Prometheus và Grafana chạy trong Docker; công cụ tạo tải chạy cùng máy.
+Máy khác cấu hình sẽ cho số khác, nên chỉ so sánh các lượt đo trên cùng một máy.
+
 ## Chọn cách đo
 
 | Bạn muốn | Dùng | Đo được app nào |
