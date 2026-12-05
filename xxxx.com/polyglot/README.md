@@ -1,5 +1,7 @@
 # Polyglot benchmark — ticket detail V2
 
+> Hướng dẫn đầy đủ cách chạy app và đo với từng tùy chọn: [BENCHMARK_GUIDE.md](../BENCHMARK_GUIDE.md).
+
 So sánh luồng `GET /ticket/{ticketId}/detail-v2/{detailId}` (L1 + Redis + lock + MySQL) của Java
 Spring Boot với bản viết lại bằng Go, Rust, .NET. Thiết kế:
 `docs/superpowers/specs/2026-11-28-polyglot-ticket-detail-benchmark-design.md` (ở gốc repo).

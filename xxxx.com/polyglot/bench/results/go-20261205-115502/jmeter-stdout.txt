@@ -1,0 +1,17 @@
+WARN StatusConsoleListener The use of package scanning to locate plugins is deprecated and will be removed in a future release
+WARN StatusConsoleListener The use of package scanning to locate plugins is deprecated and will be removed in a future release
+WARN StatusConsoleListener The use of package scanning to locate plugins is deprecated and will be removed in a future release
+WARN StatusConsoleListener The use of package scanning to locate plugins is deprecated and will be removed in a future release
+Creating summariser <summary>
+Created the tree successfully using <repo>/xxxx.com/jmeter/test-plans/ticket-detail.jmx
+Starting standalone test @ 2026 Dec 5 11:56:33 ICT (1796446593500)
+Waiting for possible Shutdown/StopTestNow/HeapDump/ThreadDump message on port 4445
+summary +      1 in 00:00:00 =   13.2/s Avg:    16 Min:    16 Max:    16 Err:     0 (0.00%) Active: 3 Started: 3 Finished: 0
+summary + 1465025 in 00:00:26 = 55609.2/s Avg:     3 Min:     0 Max:    78 Err:     0 (0.00%) Active: 200 Started: 200 Finished: 0
+summary = 1465026 in 00:00:26 = 55449.3/s Avg:     3 Min:     0 Max:    78 Err:     0 (0.00%)
+summary + 1746404 in 00:00:30 = 58213.5/s Avg:     3 Min:     0 Max:    42 Err:     0 (0.00%) Active: 200 Started: 200 Finished: 0
+summary = 3211430 in 00:00:56 = 56919.1/s Avg:     3 Min:     0 Max:    78 Err:     0 (0.00%)
+summary + 209033 in 00:00:04 = 57712.0/s Avg:     3 Min:     0 Max:    27 Err:     0 (0.00%) Active: 0 Started: 200 Finished: 200
+summary = 3420463 in 00:01:00 = 56966.9/s Avg:     3 Min:     0 Max:    78 Err:     0 (0.00%)
+Tidying up ...    @ 2026 Dec 5 11:57:33 ICT (1796446653622)
+... end of run
